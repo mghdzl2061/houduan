@@ -56,7 +56,7 @@ public class PatrolController {
     @Transactional
     public ApiResponse<Map<String, Object>> createTask(@Valid @RequestBody TaskRequest body,
                                                        HttpServletRequest request) {
-        LoginUser login = RequestContext.requireRole(request, "ADMIN", "POLICE");
+        LoginUser login = RequestContext.requireRole(request, "ADMIN");
         Map<String, Object> values = new HashMap<>();
         values.put("title", body.title()); values.put("houseId", body.houseId()); values.put("policeId", body.policeId());
         values.put("description", body.description()); values.put("plannedDate", body.plannedDate());
@@ -70,7 +70,7 @@ public class PatrolController {
     @PutMapping("/tasks/{id}")
     public ApiResponse<Void> updateTask(@PathVariable long id, @Valid @RequestBody TaskRequest body,
                                         HttpServletRequest request) {
-        LoginUser login = RequestContext.requireRole(request, "ADMIN", "POLICE");
+        LoginUser login = RequestContext.requireRole(request, "ADMIN");
         if (db.count("SELECT COUNT(*) FROM patrol_task WHERE id=? AND status IN ('PENDING','OVERDUE')", id) == 0) throw new BusinessException("只有未完成任务可以修改");
         db.update("UPDATE patrol_task SET title=?,house_id=?,police_id=?,description=?,planned_date=?,priority=? WHERE id=?",
                 body.title(), body.houseId(), body.policeId(), body.description(), body.plannedDate(), body.priority(), id);

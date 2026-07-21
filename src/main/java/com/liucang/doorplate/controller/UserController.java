@@ -66,6 +66,13 @@ public class UserController {
         return ApiResponse.ok(db.query("SELECT id,real_name AS label,role FROM sys_user WHERE status=1 AND role=? ORDER BY real_name", role));
     }
 
+    @GetMapping("/police-contacts")
+    @Operation(summary = "获取社区民警联系方式")
+    public ApiResponse<List<Map<String, Object>>> policeContacts(HttpServletRequest request) {
+        RequestContext.user(request);
+        return ApiResponse.ok(db.query("SELECT id,real_name AS name,phone,police_no AS policeNo FROM sys_user WHERE role='POLICE' AND status=1 ORDER BY id"));
+    }
+
     @PostMapping
     @Operation(summary = "新增用户")
     public ApiResponse<Map<String, Object>> create(@Valid @RequestBody UserRequest body, HttpServletRequest request) {

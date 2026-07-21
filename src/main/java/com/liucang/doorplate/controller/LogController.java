@@ -2,6 +2,7 @@ package com.liucang.doorplate.controller;
 
 import com.liucang.doorplate.common.ApiResponse;
 import com.liucang.doorplate.common.PageResult;
+import com.liucang.doorplate.security.LoginUser;
 import com.liucang.doorplate.security.RequestContext;
 import com.liucang.doorplate.service.DatabaseService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,9 +30,13 @@ public class LogController {
                                                              @RequestParam(required = false) String keyword,
                                                              @RequestParam(required = false) String module,
                                                              HttpServletRequest request) {
-        RequestContext.requireRole(request, "ADMIN");
+        LoginUser login = RequestContext.user(request);
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
+        if (!"ADMIN".equals(login.role())) {
+            where.append(" AND operator_id=?");
+            args.add(login.id());
+        }
         if (keyword != null && !keyword.isBlank()) {
             where.append(" AND (operator_name LIKE ? OR action LIKE ? OR detail LIKE ?)");
             String like = "%" + keyword.trim() + "%"; args.add(like); args.add(like); args.add(like);

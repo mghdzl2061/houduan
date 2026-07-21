@@ -133,6 +133,7 @@ public class HouseController {
         Map<String, Object> result = new LinkedHashMap<>(house);
         result.remove("id"); result.remove("qrEnabled");
         result.put("currentTenantCount", tenantCount);
+        result.put("policeContacts", db.query("SELECT real_name AS name,phone,police_no AS policeNo FROM sys_user WHERE role='POLICE' AND status=1 ORDER BY id"));
         result.put("notices", db.query("SELECT id,title,type,published_at AS publishedAt FROM notice WHERE status='PUBLISHED' ORDER BY pinned DESC,published_at DESC LIMIT 3"));
         return ApiResponse.ok(result);
     }

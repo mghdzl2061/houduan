@@ -7,10 +7,12 @@ import com.liucang.doorplate.security.LoginUser;
 import com.liucang.doorplate.security.RequestContext;
 import com.liucang.doorplate.service.BusinessSupportService;
 import com.liucang.doorplate.service.DatabaseService;
+import com.liucang.doorplate.service.PatrolAssignmentService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,10 +23,14 @@ import java.util.*;
 public class TenantController {
     private final DatabaseService db;
     private final BusinessSupportService support;
+    private final PasswordEncoder passwordEncoder;
+    private final PatrolAssignmentService patrolAssignment;
 
-    public TenantController(DatabaseService db, BusinessSupportService support) {
+    public TenantController(DatabaseService db, BusinessSupportService support, PasswordEncoder passwordEncoder, PatrolAssignmentService patrolAssignment) {
         this.db = db;
         this.support = support;
+        this.passwordEncoder = passwordEncoder;
+        this.patrolAssignment = patrolAssignment;
     }
 
     @GetMapping("/api/tenants")
@@ -96,8 +102,8 @@ public class TenantController {
         if (source != null && !source.isBlank()) { where.append(" AND tr.source=?"); args.add(source); }
         if ("OWNER".equals(login.role())) { where.append(" AND tr.owner_id=?"); args.add(login.id()); }
         if ("TENANT".equals(login.role())) { where.append(" AND tp.user_id=?"); args.add(login.id()); }
-        String from = " FROM tenancy_record tr JOIN tenant_profile tp ON tp.id=tr.tenant_id JOIN house h ON h.id=tr.house_id JOIN building b ON b.id=h.building_id JOIN community c ON c.id=b.community_id JOIN sys_user o ON o.id=tr.owner_id LEFT JOIN sys_user r ON r.id=tr.reviewer_id";
-        String select = "SELECT tr.id,tr.house_id AS houseId,CONCAT(c.name,' / ',b.name,' / ',h.unit_no,h.room_no) AS houseName,tr.owner_id AS ownerId,o.real_name AS ownerName,tr.tenant_id AS tenantId,tp.name AS tenantName,tp.phone,tp.id_card AS idCard,tr.start_date AS startDate,tr.end_date AS endDate,tr.actual_move_out_date AS actualMoveOutDate,tr.source,tr.status,tr.attachment,tr.remark,r.real_name AS reviewerName,tr.review_comment AS reviewComment,tr.reviewed_at AS reviewedAt,tr.created_at AS createdAt";
+        String from = " FROM tenancy_record tr JOIN tenant_profile tp ON tp.id=tr.tenant_id JOIN house h ON h.id=tr.house_id JOIN building b ON b.id=h.building_id JOIN community c ON c.id=b.community_id JOIN sys_user o ON o.id=tr.owner_id LEFT JOIN sys_user r ON r.id=tr.reviewer_id LEFT JOIN sys_user a ON a.id=tp.user_id";
+        String select = "SELECT tr.id,tr.house_id AS houseId,CONCAT(c.name,' / ',b.name,' / ',h.unit_no,h.room_no) AS houseName,tr.owner_id AS ownerId,o.real_name AS ownerName,tr.tenant_id AS tenantId,tp.name AS tenantName,tp.phone,tp.id_card AS idCard,a.username AS accountUsername,tr.start_date AS startDate,tr.end_date AS endDate,tr.actual_move_out_date AS actualMoveOutDate,tr.source,tr.status,tr.attachment,tr.remark,r.real_name AS reviewerName,tr.review_comment AS reviewComment,tr.reviewed_at AS reviewedAt,tr.created_at AS createdAt";
         return ApiResponse.ok(db.page(select + from + where + " ORDER BY tr.id DESC", "SELECT COUNT(*)" + from + where, args, pageNum, pageSize));
     }
 
@@ -147,22 +153,40 @@ public class TenantController {
 
     @PutMapping("/api/tenancies/{id}/review")
     @Transactional
-    public ApiResponse<Void> review(@PathVariable long id, @Valid @RequestBody ReviewRequest body,
-                                    HttpServletRequest request) {
+    public ApiResponse<Map<String, Object>> review(@PathVariable long id, @Valid @RequestBody ReviewRequest body,
+                                                   HttpServletRequest request) {
         LoginUser login = RequestContext.requireRole(request, "ADMIN", "POLICE");
         if (!Set.of("LIVING", "REJECTED").contains(body.status())) throw new BusinessException("审核状态不正确");
-        Map<String, Object> record = db.one("SELECT tr.house_id,tr.owner_id,tp.user_id,tp.name FROM tenancy_record tr JOIN tenant_profile tp ON tp.id=tr.tenant_id WHERE tr.id=? AND tr.status='PENDING'", id);
+        Map<String, Object> record = db.one("SELECT tr.house_id,tr.owner_id,tp.id AS tenantProfileId,tp.user_id,tp.name,tp.phone,tp.id_card AS idCard FROM tenancy_record tr JOIN tenant_profile tp ON tp.id=tr.tenant_id WHERE tr.id=? AND tr.status='PENDING'", id);
         if (record == null) throw new BusinessException("申请不存在或已经审核");
+        Map<String, Object> account = null;
+        if ("LIVING".equals(body.status())) account = ensureTenantAccount(record);
         db.update("UPDATE tenancy_record SET status=?,reviewer_id=?,review_comment=?,reviewed_at=NOW() WHERE id=?",
                 body.status(), login.id(), body.comment(), id);
-        if ("LIVING".equals(body.status())) db.update("UPDATE house SET usage_status='RENTED' WHERE id=?", record.get("house_id"));
+        if ("LIVING".equals(body.status())) {
+            db.update("UPDATE house SET usage_status='RENTED' WHERE id=?", record.get("house_id"));
+            patrolAssignment.assignAfterApproval(((Number) record.get("house_id")).longValue(), login.id(), "承租人登记审核通过");
+        }
         String resultText = "LIVING".equals(body.status()) ? "审核通过" : "审核驳回";
         support.message(((Number) record.get("owner_id")).longValue(), "承租人登记" + resultText,
                 record.get("name") + "的入住登记已" + resultText + "。", "AUDIT", "TENANCY", id);
-        if (record.get("user_id") != null) support.message(((Number) record.get("user_id")).longValue(), "入住申请" + resultText,
+        if (account != null) {
+            long userId = ((Number) account.get("userId")).longValue();
+            String content = Boolean.TRUE.equals(account.get("created"))
+                    ? "您的入住申请已审核通过。登录账号为" + account.get("username") + "，初始密码为123456，请登录后及时修改密码。"
+                    : "您的入住申请已审核通过并关联现有账号。";
+            support.message(userId, "入住申请审核通过", content, "AUDIT", "TENANCY", id);
+        } else if (record.get("user_id") != null) support.message(((Number) record.get("user_id")).longValue(), "入住申请" + resultText,
                 "您的入住申请已" + resultText + "。", "AUDIT", "TENANCY", id);
         support.log(login, "入住审核", resultText, "入住记录ID：" + id, request);
-        return ApiResponse.ok();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", body.status());
+        if (account != null) {
+            result.put("accountCreated", account.get("created"));
+            result.put("username", account.get("username"));
+            if (Boolean.TRUE.equals(account.get("created"))) result.put("initialPassword", "123456");
+        }
+        return ApiResponse.ok(result);
     }
 
     @PutMapping("/api/tenancies/{id}/move-out")
@@ -188,6 +212,36 @@ public class TenantController {
         map.put("idCard", body.idCard()); map.put("gender", body.gender()); map.put("hometown", body.hometown());
         map.put("emergencyContact", body.emergencyContact()); map.put("emergencyPhone", body.emergencyPhone());
         return map;
+    }
+
+    private Map<String, Object> ensureTenantAccount(Map<String, Object> record) {
+        if (record.get("user_id") != null) {
+            Map<String, Object> user = db.one("SELECT id,username,role FROM sys_user WHERE id=?", record.get("user_id"));
+            if (user == null || !"TENANT".equals(user.get("role"))) throw new BusinessException("承租人档案关联的账号异常");
+            return Map.of("userId", user.get("id"), "username", user.get("username"), "created", false);
+        }
+        String phone = String.valueOf(record.get("phone")).trim();
+        String idCard = String.valueOf(record.get("idCard")).trim();
+        Map<String, Object> existing = db.one("SELECT id,username,role FROM sys_user WHERE username=? OR phone=? OR id_card=? ORDER BY id LIMIT 1", phone, phone, idCard);
+        long userId;
+        String username;
+        boolean created;
+        if (existing != null) {
+            if (!"TENANT".equals(existing.get("role"))) throw new BusinessException("该手机号或证件已绑定其他角色账号");
+            userId = ((Number) existing.get("id")).longValue();
+            username = String.valueOf(existing.get("username"));
+            db.update("UPDATE sys_user SET status=1 WHERE id=?", userId);
+            created = false;
+        } else {
+            Map<String, Object> values = new HashMap<>();
+            values.put("username", phone); values.put("password", passwordEncoder.encode("123456"));
+            values.put("realName", record.get("name")); values.put("phone", phone); values.put("idCard", idCard);
+            userId = db.insert("INSERT INTO sys_user(username,password,real_name,phone,id_card,role,status) VALUES(:username,:password,:realName,:phone,:idCard,'TENANT',1)", values).longValue();
+            username = phone;
+            created = true;
+        }
+        db.update("UPDATE tenant_profile SET user_id=? WHERE id=?", userId, record.get("tenantProfileId"));
+        return Map.of("userId", userId, "username", username, "created", created);
     }
 
     public record TenantProfileRequest(Long userId, @NotBlank(message = "请输入承租人姓名") String name,

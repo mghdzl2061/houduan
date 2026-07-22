@@ -30,7 +30,7 @@ public class DashboardController {
         result.put("summary", Map.of(
                 "houseCount", db.count("SELECT COUNT(*) FROM house"),
                 "tenantCount", db.count("SELECT COUNT(*) FROM tenancy_record WHERE status='LIVING'"),
-                "pendingAuditCount", db.count("SELECT (SELECT COUNT(*) FROM tenancy_record WHERE status='PENDING')+(SELECT COUNT(*) FROM permit_application WHERE status IN ('PENDING','PROCESSING'))"),
+                "pendingAuditCount", db.count("SELECT (SELECT COUNT(*) FROM tenancy_record WHERE status='PENDING')+(SELECT COUNT(*) FROM permit_application WHERE status IN ('PENDING','PROCESSING'))+(SELECT COUNT(*) FROM owner_application WHERE status='PENDING')"),
                 "pendingPatrolCount", "POLICE".equals(login.role())
                         ? db.count("SELECT COUNT(*) FROM patrol_task WHERE police_id=? AND status IN ('PENDING','IN_PROGRESS','OVERDUE')", login.id())
                         : db.count("SELECT COUNT(*) FROM patrol_task WHERE status IN ('PENDING','IN_PROGRESS','OVERDUE')")

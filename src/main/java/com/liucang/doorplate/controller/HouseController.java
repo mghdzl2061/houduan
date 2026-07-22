@@ -127,11 +127,12 @@ public class HouseController {
 
     @GetMapping("/api/public/doorplates/{publicId}")
     public ApiResponse<Map<String, Object>> publicDoorplate(@PathVariable String publicId) {
-        Map<String, Object> house = db.one("SELECT h.id,c.name AS communityName,c.address,b.name AS buildingName,h.unit_no AS unitNo,h.room_no AS roomNo,h.floor_no AS floorNo,h.area,h.house_type AS houseType,h.usage_status AS usageStatus,h.qr_enabled AS qrEnabled FROM house h JOIN building b ON b.id=h.building_id JOIN community c ON c.id=b.community_id WHERE h.public_id=?", publicId);
+        Map<String, Object> house = db.one("SELECT h.id,h.owner_id AS ownerId,c.name AS communityName,c.address,b.name AS buildingName,h.unit_no AS unitNo,h.room_no AS roomNo,h.floor_no AS floorNo,h.area,h.house_type AS houseType,h.usage_status AS usageStatus,h.qr_enabled AS qrEnabled FROM house h JOIN building b ON b.id=h.building_id JOIN community c ON c.id=b.community_id WHERE h.public_id=?", publicId);
         if (house == null || ((Number) house.get("qrEnabled")).intValue() != 1) throw new BusinessException(404, "智慧门牌不存在或已停用");
         long tenantCount = db.count("SELECT COUNT(*) FROM tenancy_record WHERE house_id=? AND status='LIVING'", house.get("id"));
         Map<String, Object> result = new LinkedHashMap<>(house);
-        result.remove("id"); result.remove("qrEnabled");
+        result.put("ownerRegistered", result.get("ownerId") != null);
+        result.remove("id"); result.remove("ownerId"); result.remove("qrEnabled");
         result.put("currentTenantCount", tenantCount);
         result.put("policeContacts", db.query("SELECT real_name AS name,phone,police_no AS policeNo FROM sys_user WHERE role='POLICE' AND status=1 ORDER BY id"));
         result.put("notices", db.query("SELECT id,title,type,published_at AS publishedAt FROM notice WHERE status='PUBLISHED' ORDER BY pinned DESC,published_at DESC LIMIT 3"));
